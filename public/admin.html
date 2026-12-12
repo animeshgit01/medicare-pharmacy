@@ -1,0 +1,47 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"><style>body{background:#f3f9ff}.navy{background:#0b2a5b;color:#fff}h2{color:#0b2a5b;margin-top:2rem}</style>
+<title>Admin</title></head><body>
+<form id="login" class="container py-5" style="max-width:360px"><h2>Admin login</h2><input name="username" class="form-control mb-2" placeholder="Username" required><input name="password" type="password" class="form-control mb-2" placeholder="Password" required><button class="btn btn-primary w-100">Log in</button></form>
+<div id="app" hidden><nav id="nav" class="navy p-2 d-flex flex-wrap gap-2"></nav><main id="main" class="container py-3"></main></div>
+<script src="common.js"></script><script>
+let D,tab='dashboard',cart=[],edit=null;
+const CH={category:'Tablets,Capsules,Syrups,Injections,Antibiotics,Painkillers,Vitamins,First Aid,Skin Care,Healthcare Products,Baby Care',rx:'No,Yes',show:'No,Yes',status:{doctors:'Available,Not available',requests:'Pending,Available,Not Available,Completed'}};
+const input=(c,v='')=>{let o=CH[c];if(o&&typeof o==='object')o=o[tab];
+  return `<label class="col-md-3">${c}${o?`<select name="${c}" class="form-select">${o.split(',').map(x=>`<option ${x==v?'selected':''}>${x}</option>`).join('')}</select>`:`<input name="${c}" class="form-control" value="${esc(v)}" ${c==='date'||c==='expiry'?'type="date"':''}>`}</label>`;};
+const grid=(rows,actions)=>`<div class="table-responsive"><table class="table table-sm bg-white">${rows.length?`<tr>${Object.keys(rows[0]).map(k=>`<th>${k}</th>`).join('')}<th></th></tr>`:'<tr><td>No records yet.</td></tr>'}${rows.map(r=>`<tr>${Object.values(r).map(v=>`<td>${esc(v)}</td>`).join('')}<td class="text-nowrap">${actions?actions(r):''}</td></tr>`).join('')}</table></div>`;
+const form=(h,label)=>`<form id="f" class="row g-2 mb-3">${h}<div><button class="btn btn-primary">${label}</button></div></form>`;
+const options=()=>D.medicines.map(m=>`<option value="${m.id}">${esc(m.name)} (stock ${m.stock})</option>`).join('');
+const select=(n,h)=>`<label class="col-md-3">${n}<select name="${n}" class="form-select">${h}</select></label>`;
+async function load(){
+  try{D=await api('admin/data');}catch(e){if(e.status===401)return;throw e;}
+  $('#login').hidden=true;$('#app').hidden=false;render();
+}
+function render(){
+  $('#nav').innerHTML=['dashboard',...Object.keys(D.schema),'billing','purchases','settings','logout'].map(t=>`<button class="btn btn-sm btn-${t===tab?'light':'outline-light'}" data-tab="${t}">${t}</button>`).join('');
+  let h=`<h2>${tab}</h2>`;
+  if(tab==='dashboard') h+=`<div class="row g-2">${Object.entries(D.cards).map(([k,v])=>`<div class="col-6 col-md-3"><div class="card card-body">${k}<h4>${Math.round(v*100)/100}</h4></div></div>`).join('')}</div>`;
+  else if(D.schema[tab]) h+=form(D.schema[tab].split(',').map(c=>input(c,edit?.[c])).join(''),edit?'Save changes':'Add')+grid(D[tab],r=>`<button class="btn btn-sm btn-outline-primary" data-edit="${r.id}">Edit</button> <button class="btn btn-sm btn-outline-danger" data-del="${r.id}">Delete</button>`);
+  else if(tab==='billing') h+=`<div class="d-flex gap-2 mb-2"><select id="med" class="form-select">${options()}</select><input id="qty" type="number" min="1" value="1" class="form-control w-25"><button id="add" class="btn btn-outline-primary">Add</button></div><ul>${cart.map(c=>`<li>${esc(c.name)} × ${c.qty} = ₹${c.qty*c.price}</li>`).join('')}</ul><p><b>Subtotal ₹${cart.reduce((a,c)=>a+c.qty*c.price,0)}</b></p>`+form(input('customer')+input('discount',0)+select('method','<option>Cash</option><option>UPI</option><option>Card</option>')+'<label><input type="checkbox" name="rxChecked"> Prescription checked</label>','Save bill')+grid(D.sales,r=>`<a href="/api/admin/invoice/${r.id}" target="_blank">PDF / Print</a>`);
+  else if(tab==='purchases') h+=form(input('supplier')+select('medicine_id',options())+['batch','qty','cost','expiry'].map(c=>input(c)).join('')+select('payment','<option>Paid</option><option>Unpaid</option>'),'Record purchase')+grid(D.purchases);
+  else h+=form(Object.entries(D.settings).map(([k,v])=>input(k,v)).join(''),'Save settings');
+  $('#main').innerHTML=h;
+}
+document.onclick=async e=>{
+  const b=e.target.closest('button');if(!b)return;
+  const d=b.dataset;
+  if(d.tab==='logout'){await api('admin/logout','POST');location.reload();}
+  else if(d.tab){tab=d.tab;edit=null;render();}
+  else if(d.edit){edit=D[tab].find(r=>r.id==d.edit);render();scrollTo(0,0);}
+  else if(d.del&&confirm('Delete this record?')){await api(`admin/${tab}/${d.del}`,'DELETE');load();}
+  else if(b.id==='add'){const m=D.medicines.find(m=>m.id==$('#med').value),qty=Number($('#qty').value);if(m&&qty>0){cart.push({id:m.id,name:m.name,price:m.price,qty});render();}}
+};
+document.onsubmit=async e=>{
+  e.preventDefault();const v=Object.fromEntries(new FormData(e.target));
+  if(e.target.id==='login'){await api('login','POST',v);return load();}
+  if(tab==='billing'){const {id}=await api('admin/sale','POST',{...v,items:cart});cart=[];open('/api/admin/invoice/'+id);}
+  else if(tab==='purchases')await api('admin/purchase','POST',v);
+  else if(tab==='settings')await api('admin/settings','PUT',v);
+  else await api('admin/'+tab+(edit?'/'+edit.id:''),edit?'PUT':'POST',v);
+  edit=null;load();
+};
+load();
+</script></body></html>

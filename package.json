@@ -1,0 +1,2 @@
+{"name":"medicare","version":"1.0.0","scripts":{"start":"node server.js"},"engines":{"node":">=22.13"},
+"dependencies":{"express":"^4.21.2","express-session":"^1.18.1","bcryptjs":"^2.4.3","pdfkit":"^0.15.2"}}
